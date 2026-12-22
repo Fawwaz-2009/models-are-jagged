@@ -1,5 +1,6 @@
 import { useMutation } from "@tanstack/react-query";
 import { standardSchemaResolver } from "@hookform/resolvers/standard-schema";
+import { safeRedirect } from "../../lib/safe-redirect.ts";
 import { createFileRoute, Link, redirect } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import { useForm } from "react-hook-form";
@@ -43,7 +44,7 @@ function CodePage() {
       if (result.error) throw new Error(result.error.message || "We could not verify that code.");
     },
     onSuccess: () => {
-      window.location.href = redirectTo || "/";
+      window.location.href = safeRedirect(redirectTo);
     },
   });
 
