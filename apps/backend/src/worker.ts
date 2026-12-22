@@ -126,7 +126,7 @@ export default class Backend extends Cloudflare.Worker<Backend>()(
               {
                 id: session.user.id,
                 email: session.user.email,
-                name: session.user.name || session.user.email,
+                name: session.user.name ?? "",
               },
               body as unknown as PublishInput,
             )
@@ -155,7 +155,7 @@ export default class Backend extends Cloudflare.Worker<Backend>()(
               {
                 id: session.user.id,
                 email: session.user.email,
-                name: session.user.name || session.user.email,
+                name: session.user.name ?? "",
               },
               id,
             )
