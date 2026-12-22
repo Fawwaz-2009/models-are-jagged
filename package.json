@@ -13,9 +13,10 @@
     "build": "cd apps/web && bun run build",
     "typecheck": "tsc -p tsconfig.iac.json && cd apps/backend && bun run typecheck && cd ../web && bun run typecheck",
     "lint": "oxlint",
+    "test": "cd apps/backend && bun test",
     "format": "prettier . --write --ignore-unknown",
     "format:check": "prettier . --check --ignore-unknown",
-    "check": "bun run lint && bun run typecheck && bun run format:check && bun run build",
+    "check": "bun run lint && bun run typecheck && bun run format:check && bun run test && bun run build",
     "deploy": "alchemy deploy",
     "wt": "bun scripts/wt.ts",
     "update-stack-secrets": "GITHUB_TOKEN=$(gh auth token) bunx alchemy deploy stacks/github.ts --profile admin --stage bootstrap --yes && echo \"\" && echo \"NOTE: this rotated the CI token and the R2 key pair.\" && echo \"Any already-deployed stage still runs with the previous keys (image signing and the sender are baked at deploy).\" && echo \"Redeploy every stage that matters: bunx alchemy deploy --stage prod --yes\""
