@@ -13,7 +13,7 @@
     "build": "cd apps/web && bun run build",
     "typecheck": "tsc -p tsconfig.iac.json && cd apps/backend && bun run typecheck && cd ../web && bun run typecheck",
     "lint": "oxlint",
-    "test": "cd apps/backend && bun test",
+    "test": "bun test apps/backend apps/web",
     "format": "prettier . --write --ignore-unknown",
     "format:check": "prettier . --check --ignore-unknown",
     "check": "bun run lint && bun run typecheck && bun run format:check && bun run test && bun run build",
