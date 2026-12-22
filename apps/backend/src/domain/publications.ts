@@ -4,7 +4,7 @@
  * snapshot with immutable provenance and random R2 keys, so the public
  * catalog can render a run without ever trusting a client-controlled URL.
  */
-import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray } from "drizzle-orm";
 import { Context, Effect, Layer } from "effect";
 import { AppDatabase } from "../../config/database/index.ts";
 import { Files } from "../../config/storage.ts";
@@ -20,6 +20,7 @@ import type {
   PublishResponse,
   PublicationUser,
 } from "../contracts/publications.ts";
+import { exceedsPublicationCap, handleBase, publicName } from "./creator-identity.ts";
 import { MAX_ARTIFACT_BYTES, MAX_PUBLISH_ARTIFACTS, MAX_PUBLISH_BYTES, PUBLISH_MIMES } from "../contracts/publications.ts";
 
 export class PublicationFailure extends Error {
@@ -48,16 +49,6 @@ const decodeBase64 = (value: string): Uint8Array => {
   const bytes = new Uint8Array(raw.length);
   for (let index = 0; index < raw.length; index++) bytes[index] = raw.charCodeAt(index);
   return bytes;
-};
-
-const slugify = (value: string): string => {
-  const slug = value
-    .normalize("NFKD")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 24);
-  return slug.length > 0 ? slug : "artist";
 };
 
 const parseTags = (value: string): readonly string[] => {
@@ -131,7 +122,7 @@ const makePublications = Effect.gen(function* () {
     Effect.gen(function* () {
       const existing = yield* db.select().from(Creator).where(eq(Creator.userId, user.id)).limit(1).pipe(Effect.orDie);
       if (existing[0]) return existing[0];
-      const base = slugify(user.name || user.email.split("@")[0] || "artist");
+      const base = handleBase(user.name);
       let handle = base;
       for (let attempt = 2; attempt < 60; attempt++) {
         const taken = yield* db.select({ userId: Creator.userId }).from(Creator).where(eq(Creator.handle, handle)).limit(1).pipe(Effect.orDie);
@@ -140,7 +131,7 @@ const makePublications = Effect.gen(function* () {
       }
       yield* db
         .insert(Creator)
-        .values({ userId: user.id, handle, displayName: user.name || user.email })
+        .values({ userId: user.id, handle, displayName: publicName(user.name) })
         .onConflictDoNothing()
         .pipe(Effect.orDie);
       const created = yield* db.select().from(Creator).where(eq(Creator.userId, user.id)).limit(1).pipe(Effect.orDie);
@@ -168,6 +159,10 @@ const makePublications = Effect.gen(function* () {
           .limit(1)
           .pipe(Effect.orDie);
         const previousId = previous[0]?.id;
+        if (!previousId) {
+          const owned = yield* db.select({ total: count() }).from(Publication).where(eq(Publication.userId, user.id)).pipe(Effect.orDie);
+          if (exceedsPublicationCap(owned[0]?.total ?? 0, false)) return yield* Effect.fail(fail(409, "You have reached the publication limit. Unpublish one first."));
+        }
         if (previousId) yield* removePublication(previousId);
 
         // Reusing the id keeps a shared URL stable across republication.

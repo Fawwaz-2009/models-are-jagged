@@ -4,6 +4,7 @@ import { formatDate, truncate } from "../../lib/format.ts";
 import { findCreation, findOutput, studio } from "../../lib/store.ts";
 import type { StudioState } from "../../lib/store.ts";
 import type { CreationRecord, OutputRecord } from "../../lib/types.ts";
+import { safeToOpenDirectly } from "../../lib/safe-media.ts";
 import { Modal } from "../modal.tsx";
 
 const copyText = async (text: string, label: string) => {
@@ -40,6 +41,7 @@ export function DetailSheet({ state, onRerun }: { state: StudioState; onRerun: (
   const output = creation.outputs.find((entry) => entry.id === state.focusOutputId) ?? creation.outputs[0];
   const asset = output?.assetId ? state.assets[output.assetId] : undefined;
   const url = output?.assetId ? state.assetUrls[output.assetId] : undefined;
+  const openable = safeToOpenDirectly(asset?.mime);
   const running = creation.outputs.some((entry) => entry.status === "composing" || entry.status === "rendering" || entry.status === "queued");
   const done = creation.outputs.filter((entry) => entry.status === "done").length;
   const selected = output ? state.selected.includes(output.id) : false;
@@ -68,9 +70,15 @@ export function DetailSheet({ state, onRerun }: { state: StudioState; onRerun: (
               <X size={16} />
             </button>
             {url ? (
-              <a href={url} target="_blank" rel="noreferrer" className="viewer-image-link" title="Open the original file">
-                <img src={url} alt={truncate(output.prompt || creation.brief, 120)} className="viewer-image" />
-              </a>
+              openable ? (
+                <a href={url} target="_blank" rel="noreferrer" className="viewer-image-link" title="Open the original file">
+                  <img src={url} alt={truncate(output.prompt || creation.brief, 120)} className="viewer-image" />
+                </a>
+              ) : (
+                <span className="viewer-image-link">
+                  <img src={url} alt={truncate(output.prompt || creation.brief, 120)} className="viewer-image" />
+                </span>
+              )
             ) : (
               <div className="viewer-empty">
                 {output.status === "error" ? (
@@ -150,8 +158,14 @@ export function DetailSheet({ state, onRerun }: { state: StudioState; onRerun: (
                 {creation.published ? "Update publication" : "Publish"}
               </button>
               {url ? (
-                <a className="btn btn-secondary btn-sm" href={url} target="_blank" rel="noreferrer">
-                  <ArrowUpRight size={12} /> Original
+                <a
+                  className="btn btn-secondary btn-sm"
+                  href={url}
+                  {...(openable
+                    ? { target: "_blank", rel: "noreferrer" }
+                    : { download: `output-${output.id.slice(0, 8)}.${asset?.mime === "image/svg+xml" ? "svg" : "bin"}` })}
+                >
+                  <ArrowUpRight size={12} /> {openable ? "Original" : "Download"}
                 </a>
               ) : null}
               <button type="button" className="btn btn-secondary btn-sm" onClick={() => onRerun(creation)}>

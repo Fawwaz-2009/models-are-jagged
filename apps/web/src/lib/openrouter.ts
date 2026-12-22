@@ -1,3 +1,4 @@
+import { acceptedImageMime, isFetchableImageUrl } from "./safe-media.ts";
 import type { ModelApi, ModelInfo } from "./types.ts";
 
 const BASE = "https://openrouter.ai/api/v1";
@@ -221,16 +222,21 @@ const imageDimensions = async (blob: Blob, mime: string): Promise<{ width: numbe
   }
 };
 
+const refuseMime = (): never => {
+  throw new Error("The model returned a file that is not an image.");
+};
+
 const blobFromUrl = async (url: string, fallbackMime: string): Promise<{ blob: Blob; mime: string }> => {
   if (url.startsWith("data:")) {
-    const mime = mimeFromDataUrl(url, fallbackMime);
+    const mime = acceptedImageMime(mimeFromDataUrl(url, fallbackMime), false) ?? refuseMime();
     const payload = url.slice(url.indexOf(",") + 1);
     return { blob: blobFromBase64(payload, mime), mime };
   }
-  const response = await fetch(url);
+  if (!isFetchableImageUrl(url)) throw new Error("The model returned an image link that is not https.");
+  const response = await fetch(url, { credentials: "omit", referrerPolicy: "no-referrer" });
   if (!response.ok) throw new Error(`Could not download the generated image (${response.status}).`);
-  const mime = response.headers.get("content-type")?.split(";")[0]?.trim() || fallbackMime;
-  return { blob: await response.blob(), mime };
+  const mime = acceptedImageMime(response.headers.get("content-type") || fallbackMime, false) ?? refuseMime();
+  return { blob: new Blob([await response.blob()], { type: mime }), mime };
 };
 
 const blobFromBase64 = (payload: string, mime: string): Blob => {
@@ -271,7 +277,7 @@ export const generateImage = async (options: {
     let blob: Blob;
     let mime: string;
     if (typeof first.b64_json === "string" && first.b64_json.length > 0) {
-      mime = first.media_type ?? "image/png";
+      mime = acceptedImageMime(first.media_type ?? "image/png", false) ?? refuseMime();
       blob = blobFromBase64(first.b64_json, mime);
     } else if (typeof first.url === "string" && first.url.length > 0) {
       const downloaded = await blobFromUrl(first.url, first.media_type ?? "image/png");

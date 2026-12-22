@@ -10,6 +10,7 @@ import { AppDatabase } from "../config/database/index.ts";
 import { devPort, publicWebsiteDomain, websiteDomain } from "../config/domain.ts";
 import * as Config from "effect/Config";
 import { clientIp, RateLimits } from "../config/rate-limit.ts";
+import { isCrossSiteWrite, readLimitedText } from "../config/request-guards.ts";
 import { Files } from "../config/storage.ts";
 import { PublicationFailure, Publications, PublicationsLive } from "./domain/publications.ts";
 import type { PublishInput } from "./contracts/publications.ts";
@@ -23,6 +24,7 @@ import type { PublishInput } from "./contracts/publications.ts";
 
 /** Raw publication routes answer Web-shaped JSON; failures stay typed by status. */
 const json = (body: unknown, status = 200) => HttpServerResponse.jsonUnsafe(body, { status });
+const MAX_WIRE_BYTES = 45 * 1024 * 1024;
 const errorJson = (status: number, message: string) => json({ error: message }, status);
 
 export default class Backend extends Cloudflare.Worker<Backend>()(
@@ -96,15 +98,26 @@ export default class Backend extends Cloudflare.Worker<Backend>()(
         "/api/publish",
         Effect.gen(function* () {
           const request = yield* HttpServerRequest;
+          if (isCrossSiteWrite(request.method, request.headers, request.url)) return errorJson(403, "Cross-site writes are not allowed.");
           const contentLength = Number(request.headers["content-length"] ?? "0");
-          if (Number.isFinite(contentLength) && contentLength > 45 * 1024 * 1024) {
+          if (Number.isFinite(contentLength) && contentLength > MAX_WIRE_BYTES) {
             return errorJson(413, "The publication is larger than 45 MiB on the wire.");
           }
 
           const session = yield* authInstance.getSession(new Headers(request.headers)).pipe(Effect.orDie);
           if (!session?.user) return errorJson(401, "Sign in to publish.");
 
-          const body = yield* request.json.pipe(Effect.catch(() => Effect.succeed(null)));
+          // Content-Length can be absent or a lie (chunked bodies): the cap is
+          // enforced on the bytes actually read.
+          const text = yield* Effect.promise(() => readLimitedText((request.source as Request).body, MAX_WIRE_BYTES));
+          if (text === null) return errorJson(413, "The publication is larger than 45 MiB on the wire.");
+          const body: unknown = (() => {
+            try {
+              return JSON.parse(text);
+            } catch {
+              return null;
+            }
+          })();
           if (body === null || typeof body !== "object") return errorJson(400, "Send a JSON publication.");
 
           const publications = yield* Publications;
@@ -113,7 +126,7 @@ export default class Backend extends Cloudflare.Worker<Backend>()(
               {
                 id: session.user.id,
                 email: session.user.email,
-                name: session.user.name || session.user.email,
+                name: session.user.name ?? "",
               },
               body as unknown as PublishInput,
             )
@@ -128,6 +141,7 @@ export default class Backend extends Cloudflare.Worker<Backend>()(
         "/api/publications/:id",
         Effect.gen(function* () {
           const request = yield* HttpServerRequest;
+          if (isCrossSiteWrite(request.method, request.headers, request.url)) return errorJson(403, "Cross-site writes are not allowed.");
           const session = yield* authInstance.getSession(new Headers(request.headers)).pipe(Effect.orDie);
           if (!session?.user) return errorJson(401, "Sign in to unpublish.");
 
@@ -141,7 +155,7 @@ export default class Backend extends Cloudflare.Worker<Backend>()(
               {
                 id: session.user.id,
                 email: session.user.email,
-                name: session.user.name || session.user.email,
+                name: session.user.name ?? "",
               },
               id,
             )
